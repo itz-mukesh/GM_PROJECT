@@ -1,0 +1,138 @@
+-- setup
+create or replace database new_pro;
+use database new_pro;
+create or replace schema project;
+use schema project;
+
+
+-- file formate
+create or replace file format csv
+type = 'csv'
+skip_header = 1;
+
+
+--csv stage
+
+create or replace stage csv_stg
+url = 's3://bronze-4/csv/'
+credentials = (
+aws_key_id = 
+aws_secret_key = 
+) file_format = (format_name = 'csv');
+
+
+list @csv_stg;
+
+-- show data from stage
+SELECT
+    $1, $2, $3, $4, $5,$6, $7, $8, $9, $10,$11, $12, $13, $14, $15, $16, $17, $18, $19
+FROM @csv_stg
+(FILE_FORMAT => 'CSV')
+LIMIT 5;
+
+-- create table 
+create or replace table bro_csv (
+transaction_id   varchar(50),
+store_id varchar(20),
+store_name varchar(100),
+store_city varchar(100),
+store_region varchar(100),
+cashier_id varchar(20),
+customer_id varchar(20),
+transaction_date date,
+transaction_time time,
+product_sku varchar(40),
+product_name varchar(200),
+category varchar(100),
+subcategory varchar(100),
+quantity int,
+unit_price number(12,2),
+discount_pct number(5,2),
+total_amount number(12,2),
+payment_method varchar(50),
+loyalty_points number(10,2),
+SOURCE_FILE_NAME VARCHAR(500) , LOAD_TIMESTAMP TIMESTAMP_NTZ
+);
+
+desc table bro_csv;
+
+insert into bro_csv (transaction_id,
+store_id,
+store_name,
+store_city,
+store_region,
+cashier_id
+) select $1,$2,$3,$4,$5,$6 from @csv_stg;
+
+
+TRUNCATE TABLE bro_csv;
+
+select * from bro_csv;
+
+DESC TABLE bro_csv;
+
+-- copy data from stage
+COPY INTO bro_csv  FROM ( select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19 , metadata$filename , current_timestamp from @csv_stg );
+
+select * from bro_csv ;
+
+
+-- json -------------------
+
+-- file formate for json
+
+create or replace file format json
+type = 'json'
+strip_outer_array = true;
+
+-- stg_json
+
+create or replace stage json_stg
+url = 's3://bronze-4/json/'
+credentials = (
+aws_key_id = 
+aws_secret_key = 
+) file_format = (format_name = 'json') ;
+
+list @json_stg; 
+
+--show data in stage
+select $1 from @json_stg;
+
+-- add two columns source file name and TIMESTAMP 
+create or replace table bro_json (raw variant , SOURCE_FILE_NAME VARCHAR(500) , LOAD_TIMESTAMP TIMESTAMP_NTZ ) ;
+
+copy into bro_json from ( select $1 , metadata$filename , current_timestamp from @json_stg ) ;
+
+select * from bro_json ;
+
+
+-- parqute ---------------------
+
+-- file formate 
+create or replace file format parq
+type = 'parquet';
+
+-- stage for parquet
+create or replace stage stage_pr
+url = 's3://bronze-4/erp_orders.parquet'
+credentials = (
+aws_key_id = 
+    aws_secret_key = 
+)file_format = (format_name = 'parq');
+
+list @stage_pr;
+select $1 from @stage_pr;
+
+create or replace table bro_parq ( raw variant , source_file_name varchar(50), load_timestamp timestamp_ntz );
+copy into bro_parq from ( select $1 , metadata$filename , current_timestamp from @stage_pr ) ;
+select * from bro_parq;
+
+
+
+
+
+
+
+
+
