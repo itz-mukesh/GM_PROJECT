@@ -76,6 +76,31 @@ COPY INTO bro_csv  FROM ( select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $
 
 select * from bro_csv ;
 
+-- CREATE SNOWPIPE for csv
+
+CREATE OR REPLACE PIPE pipe_CSV
+AUTO_INGEST = TRUE 
+AS 
+COPY INTO bro_csv
+from ( select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19 , metadata$filename , current_timestamp from @csv_stg );
+
+show pipes;
+desc pipe pipe_csv;
+
+-- cheack pipe status
+select system$pipe_status('pipe_CSV');
+
+select  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19 , SOURCE_FILE_NAME , LOAD_TIMESTAMP from bro_csv ;
+
+-- cheack history
+SELECT *
+FROM TABLE(
+    INFORMATION_SCHEMA.COPY_HISTORY(
+        TABLE_NAME => 'BRO_csv',
+        START_TIME => DATEADD(HOUR, -1, CURRENT_TIMESTAMP())
+    )
+);
+
 
 -- json -------------------
 
@@ -106,6 +131,21 @@ copy into bro_json from ( select $1 , metadata$filename , current_timestamp from
 
 select * from bro_json ;
 
+-- create snowpipe for json
+CREATE OR REPLACE PIPE pipe_json
+AUTO_INGEST = TRUE 
+AS 
+COPY INTO bro_json
+from ( select $1, metadata$filename , current_timestamp from @json_stg );
+
+show pipes;
+desc pipe pipe_csv;
+
+-- cheack pipe status for json
+select system$pipe_status('pipe_json');
+
+select   SOURCE_FILE_NAME , LOAD_TIMESTAMP from bro_json ;
+
 
 -- parqute ---------------------
 
@@ -129,7 +169,20 @@ copy into bro_parq from ( select $1 , metadata$filename , current_timestamp from
 select * from bro_parq;
 
 
+-- create snowpipe for parq
+CREATE OR REPLACE PIPE pipe_parq
+AUTO_INGEST = TRUE 
+AS 
+COPY INTO bro_parq
+from ( select $1, metadata$filename , current_timestamp from @stage_pr );
 
+show pipes;
+desc pipe pipe_parq;
+
+-- cheack pipe status for json
+select system$pipe_status('pipe_parq');
+
+select SOURCE_FILE_NAME , LOAD_TIMESTAMP from bro_parq ;
 
 
 
