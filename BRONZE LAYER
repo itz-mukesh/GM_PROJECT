@@ -72,7 +72,8 @@ select * from bro_csv;
 DESC TABLE bro_csv;
 
 -- copy data from stage
-COPY INTO bro_csv  FROM ( select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19 , metadata$filename , current_timestamp from @csv_stg );
+COPY INTO bro_csv  FROM ( select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+$12, $13, $14, $15, $16, $17, $18, $19 , metadata$filename , current_timestamp from @csv_stg );
 
 select * from bro_csv ;
 
@@ -82,7 +83,8 @@ CREATE OR REPLACE PIPE pipe_CSV
 AUTO_INGEST = TRUE 
 AS 
 COPY INTO bro_csv
-from ( select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19 , metadata$filename , current_timestamp from @csv_stg );
+from ( select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 
+$11, $12, $13, $14, $15, $16, $17, $18, $19 , metadata$filename , current_timestamp from @csv_stg );
 
 show pipes;
 desc pipe pipe_csv;
@@ -90,7 +92,8 @@ desc pipe pipe_csv;
 -- cheack pipe status
 select system$pipe_status('pipe_CSV');
 
-select  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19 , SOURCE_FILE_NAME , LOAD_TIMESTAMP from bro_csv ;
+select  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+$14, $15, $16, $17, $18, $19 , SOURCE_FILE_NAME , LOAD_TIMESTAMP from bro_csv ;
 
 -- cheack history
 SELECT *
@@ -101,8 +104,114 @@ FROM TABLE(
     )
 );
 
+--------silver csv ----------------
 
--- json -------------------
+-- create silver_csv table 
+CREATE OR REPLACE TABLE SILVER_CSV (
+transaction_id VARCHAR(50),
+store_id  VARCHAR(20),
+store_name VARCHAR(100),
+store_city VARCHAR(100),
+store_region VARCHAR(100),
+cashier_id VARCHAR(20),
+customer_id VARCHAR(20),
+transaction_date DATE,
+transaction_time TIME,
+product_sku VARCHAR(40),
+product_name VARCHAR(200),
+category VARCHAR(100),
+subcategory  VARCHAR(100),
+quantity  INT,
+unit_price  NUMBER(12,2),
+discount_pct NUMBER(5,2),
+total_amount  NUMBER(12,2),
+payment_method VARCHAR(50),
+loyalty_points NUMBER(10,2)
+);
+
+desc table silver_csv;
+
+-- insert data silver_csv with cleaning
+
+insert into silver_csv
+select
+UPPER(TRIM(transaction_id)),
+TRIM(store_id),
+INITCAP(TRIM(store_name)),
+INITCAP(TRIM(store_city)),
+UPPER(TRIM(store_region)),
+TRIM(cashier_id),
+TRIM(customer_id),
+transaction_date,
+transaction_time,
+UPPER(TRIM(product_sku)),
+INITCAP(TRIM(product_name)),
+INITCAP(TRIM(category)),
+INITCAP(TRIM(subcategory)),
+ABS(quantity),
+unit_price,
+discount_pct,
+total_amount,
+payment_method,
+loyalty_points
+
+from bro_csv;
+
+select * from silver_csv;
+
+---- create stream for bronz_csv
+
+create or replace stream stream_csv
+on table bro_csv;
+
+SHOW STREAMS LIKE 'stream_csv';
+
+select * from stream_csv;
+
+DESC STREAM STREAM_CSV;
+
+--- CHEACK STREAM 
+
+INSERT INTO BRO_CSV (
+    TRANSACTION_ID, STORE_ID, STORE_NAME, STORE_CITY,     -- INSERT CHEACK
+    STORE_REGION, CASHIER_ID, CUSTOMER_ID,
+    TRANSACTION_DATE, TRANSACTION_TIME, PRODUCT_SKU,
+    PRODUCT_NAME, CATEGORY, SUBCATEGORY, QUANTITY,
+    UNIT_PRICE, DISCOUNT_PCT, TOTAL_AMOUNT,
+    PAYMENT_METHOD, LOYALTY_POINTS
+)
+VALUES (
+    'TEST_100', 'STR_TEST', 'Test Store', 'Jaipur',
+    'North', 'CASH_001', 'CUST_001',
+    '2026-12-04', '15:00:00', 'SKU_100',
+    'Test Laptop', 'Technology', 'Electronics', 2,
+    50000, 10, 90000, 'UPI', 100
+);
+
+SELECT
+    TRANSACTION_ID,
+    PRODUCT_SKU,       --CHEACK
+    METADATA$ACTION,
+    METADATA$ISUPDATE
+FROM STREAM_CSV;
+
+UPDATE BRO_CSV
+SET PRODUCT_SKU = 'SKU_200'         --UPDATE CHACK
+WHERE TRANSACTION_ID = 'TEST_100';
+
+SELECT
+    TRANSACTION_ID,
+    PRODUCT_SKU,
+    METADATA$ACTION,
+    METADATA$ISUPDATE
+FROM STREAM_CSV;
+
+DELETE FROM BRO_CSV
+WHERE TRANSACTION_ID = 'TEST_100';
+
+
+
+------------------------------ json -------------------
 
 -- file formate for json
 
@@ -147,7 +256,144 @@ select system$pipe_status('pipe_json');
 select   SOURCE_FILE_NAME , LOAD_TIMESTAMP from bro_json ;
 
 
--- parqute ---------------------
+-----------------silver_json__________
+
+-- create silver_csv________
+
+select * from bro_json;
+
+-- show alert records
+select * FROM BRO_JSON,
+LATERAL FLATTEN(INPUT => raw:alerts) AS f;
+
+-- show reading records
+SELECT *
+FROM BRO_JSON,
+LATERAL FLATTEN(INPUT => raw:readings) AS f;
+
+--  show alart records
+SELECT
+    f.value:alert_type::VARCHAR AS ALERT_TYPE,
+    f.value:severity::VARCHAR AS SEVERITY,
+    f.value:triggered_at::varchar as triggerd
+FROM BRO_JSON,
+LATERAL FLATTEN(INPUT => raw:alerts) AS f;
+
+-- show reading records
+SELECT
+    r.value:sensor::VARCHAR AS SENSOR,
+    r.value:unit::VARCHAR AS UNIT,
+    r.value:value::NUMBER(10,2) AS SENSOR_VALUE
+FROM BRO_JSON,
+LATERAL FLATTEN(INPUT => raw:readings) AS r;
+
+--silver_json table CREATE
+CREATE OR REPLACE TABLE SILVER_JSON (
+alert_type varchar(100),
+    severity varchar(50),
+    triggered_at timestamp_ntz,
+    device_id varchar(100),
+    event_id  varchar(100),
+    event_type varchar(100),
+    battery_pct number(10,2),
+    firmware varchar(100),
+    signal_rssi number(10,2)
+);
+
+
+DESC TABLE SILVER_JSON;
+
+
+-- insert in silver table from bronze 
+
+insert into silver_json
+select
+    initcap(trim(f.value:alert_type::varchar)),
+    lower(trim(f.value:severity::varchar)),
+    try_to_timestamp_ntz(f.value:triggered_at::varchar),
+    trim(raw:device_id::varchar),
+    upper(trim(raw:event_id::varchar)),
+    initcap(trim(raw:event_type::varchar)),
+    raw:metadata:battery_pct::number(10,2),
+    trim(raw:metadata:firmware::varchar),
+    raw:metadata:signal_rssi::number(10,2)
+from bro_json,
+lateral flatten(input => raw:alerts) as f;
+
+select * from silver_json;
+
+--- create stream for silver_json
+
+create or replace stream stream_json
+on table bro_json;
+
+SHOW STREAMS LIKE 'stream_json';
+
+select * from stream_json;
+
+
+--- CHEACK STEAM
+
+
+INSERT INTO BRO_JSON (RAW)
+SELECT PARSE_JSON('{           -- CHEACK
+    "alerts": [],
+    "device_id": "TEST_DEVICE_001",
+    "event_id": "TEST_EVENT_001",
+    "event_type": "shelf_weight",
+    "metadata": {
+        "battery_pct": 90,
+        "firmware": "v2.1",
+        "signal_rssi": -50
+    },
+    "readings": [],
+    "store_id": "STR_TEST",
+    "store_name": "Test Store",
+    "timestamp": "2026-12-04 10:00:00"
+}');
+
+
+SELECT
+    RAW:device_id::VARCHAR,     --CHEACK
+    METADATA$ACTION,
+    METADATA$ISUPDATE
+FROM STREAM_JSON;
+
+CREATE OR REPLACE TEMP TABLE JSON_TEST_OUTPUT AS
+SELECT * FROM STREAM_JSON;
+
+
+UPDATE BRO_JSON
+SET RAW = OBJECT_INSERT(        --CHEACK
+    RAW,
+    'event_type',
+    TO_VARIANT('temperature'),
+    TRUE
+)
+WHERE RAW:event_id::VARCHAR = 'TEST_EVENT_001';
+
+
+SELECT
+    RAW:event_id::VARCHAR AS EVENT_ID,           --CHEACK
+    RAW:event_type::VARCHAR AS EVENT_TYPE,
+    METADATA$ACTION,
+    METADATA$ISUPDATE
+FROM STREAM_JSON;
+
+
+DELETE FROM BRO_JSON           --CHEACK
+WHERE RAW:event_id::VARCHAR = 'TEST_EVENT_001';
+
+
+SELECT          --CHEACK
+    RAW:event_id::VARCHAR,
+    METADATA$ACTION,
+    METADATA$ISUPDATE
+FROM STREAM_JSON;
+
+
+
+------------------------------------------- parqute ---------------------
 
 -- file formate 
 create or replace file format parq
@@ -185,7 +431,132 @@ select system$pipe_status('pipe_parq');
 select SOURCE_FILE_NAME , LOAD_TIMESTAMP from bro_parq ;
 
 
+------------silver_parqute___________________
+
+-- create_silver_parqute table
+
+CREATE OR REPLACE TABLE SILVER_PARQUET (
+ORDER_ID VARCHAR(50),
+ORDER_DATE TIMESTAMP_NTZ,
+STORE_ID VARCHAR(50),
+STORE_CITY VARCHAR(100),
+SUPPLIER_ID VARCHAR(50),
+SUPPLIER_NAME VARCHAR(100),
+SUPPLIER_CITY VARCHAR(100),
+PRODUCT_SKU VARCHAR(100),
+CATEGORY VARCHAR(100),
+QUANTITY_ORDERED NUMBER(38,0),
+QUANTITY_RECEIVED NUMBER(38,0),
+UNIT_COST NUMBER(12,2),
+TOTAL_COST NUMBER(18,2),
+ORDER_STATUS VARCHAR(50),
+EXPECTED_DELIVERY DATE,
+ACTUAL_DELIVERY DATE,
+WAREHOUSE_ID VARCHAR(50),
+LEAD_TIME_DAYS NUMBER(38,0),
+IS_LATE BOOLEAN
+);
 
 
+desc table silver_parquet;
+
+--- insert data into silver_parqute from bronz_parqute
+
+INSERT INTO SILVER_PARQUET
+SELECT
+UPPER(TRIM(raw:order_id::VARCHAR)),
+TRY_TO_TIMESTAMP_NTZ(raw:order_date::VARCHAR),
+TRIM(raw:store_id::VARCHAR),
+INITCAP(TRIM(raw:store_city::VARCHAR)),
+UPPER(TRIM(raw:supplier_id::VARCHAR)),
+TRIM(raw:supplier_name::VARCHAR),
+INITCAP(TRIM(raw:supplier_city::VARCHAR)),
+UPPER(TRIM(raw:product_sku::VARCHAR)),
+INITCAP(TRIM(raw:category::VARCHAR)),
+TRY_TO_NUMBER(raw:quantity_ordered::VARCHAR),
+TRY_TO_NUMBER(raw:quantity_received::VARCHAR),
+TRY_TO_NUMBER(raw:unit_cost::VARCHAR, 12, 2),
+TRY_TO_NUMBER(raw:total_cost::VARCHAR, 18, 2),
+INITCAP(TRIM(raw:order_status::VARCHAR)),
+TRY_TO_DATE(raw:expected_delivery::VARCHAR),
+TRY_TO_DATE(raw:actual_delivery::VARCHAR),
+TRIM(raw:warehouse_id::VARCHAR),
+TRY_TO_NUMBER(raw:lead_time_days::VARCHAR),
+TRY_TO_BOOLEAN(raw:is_late::VARCHAR)
+FROM BRO_PARQ;
+
+
+select * from silver_parquet;
+
+---- create stream for bronz_parq
+
+create or replace stream stream_parq
+on table bro_parq;
+
+SHOW STREAMS LIKE 'stream_parq';
+
+select * from stream_parq;
+
+-- cheack stream is working or not
+
+INSERT INTO BRO_PARQ (RAW)         --CHEACK
+SELECT PARSE_JSON('{
+    "order_id": "TEST_PARQ_001",
+    "order_date": "2026-12-04 10:00:00",
+    "store_id": "STR_TEST",
+    "store_city": "Jaipur",
+    "supplier_id": "SUP_TEST",
+    "supplier_name": "Test Supplier",
+    "supplier_city": "Jaipur",
+    "product_sku": "SKU_TEST",
+    "category": "Technology",
+    "quantity_ordered": 100,
+    "quantity_received": 80,
+    "unit_cost": 50,
+    "total_cost": 5000,
+    "order_status": "Pending",
+    "expected_delivery": "2026-12-10",
+    "actual_delivery": null,
+    "warehouse_id": "WH_TEST",
+    "lead_time_days": 6,
+    "is_late": false
+}');
+
+
+SELECT
+    RAW:order_id::VARCHAR,        --CHEACK
+    RAW:quantity_received::NUMBER,
+    METADATA$ACTION,
+    METADATA$ISUPDATE
+FROM STREAM_PARQ;
+
+
+UPDATE BRO_PARQ
+SET RAW = OBJECT_INSERT(     --CHEACK
+    RAW,
+    'quantity_received',
+    TO_VARIANT(95),
+    TRUE
+)
+WHERE RAW:order_id::VARCHAR = 'TEST_PARQ_001';
+
+
+SELECT
+    RAW:order_id::VARCHAR AS ORDER_ID,          --CHEACK
+    RAW:quantity_received::NUMBER AS QUANTITY_RECEIVED,
+    METADATA$ACTION,
+    METADATA$ISUPDATE
+FROM STREAM_PARQ;
+
+
+
+DELETE FROM BRO_PARQ           --CHEACK
+WHERE RAW:order_id::VARCHAR = 'TEST_PARQ_001';
+
+SELECT              --CHEACK
+    RAW:order_id::VARCHAR,
+    METADATA$ACTION,
+    METADATA$ISUPDATE
+FROM STREAM_PARQ;
 
 
