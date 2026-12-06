@@ -209,6 +209,86 @@ FROM STREAM_CSV;
 DELETE FROM BRO_CSV
 WHERE TRANSACTION_ID = 'TEST_100';
 
+-- TASK OPRATION IN EXCLUSIVE
+
+CREATE OR REPLACE TASK TASK_CSV
+WAREHOUSE = COMPUTE_WH
+SCHEDULE = '1 minute'
+when system$stream_has_data('stream_csv')  -- wearhouse setup
+as 
+
+merge into silver_csv as sc
+using(
+SELECT
+        UPPER(TRIM(transaction_id))     AS transaction_id,
+        TRIM(store_id)                  AS store_id,
+        INITCAP(TRIM(store_name))       AS store_name,
+        INITCAP(TRIM(store_city))       AS store_city,
+        UPPER(TRIM(store_region))       AS store_region,
+        TRIM(cashier_id)                AS cashier_id,
+        TRIM(customer_id)               AS customer_id,
+        transaction_date,
+        transaction_time,
+        UPPER(TRIM(product_sku))        AS product_sku,
+        INITCAP(TRIM(product_name))     AS product_name,
+        INITCAP(TRIM(category))         AS category,
+        INITCAP(TRIM(subcategory))      AS subcategory,
+        ABS(quantity)                   AS quantity,
+        unit_price,
+        discount_pct,
+        total_amount,
+        payment_method,
+        loyalty_points,
+        METADATA$ACTION                 AS action,
+        METADATA$ISUPDATE               AS isupdate
+    FROM stream_csv
+    QUALIFY ROW_NUMBER() OVER (     
+        PARTITION BY transaction_id, product_sku, action, isupdate
+        ORDER BY transaction_time DESC
+    ) = 1
+)
+
+as cs
+
+ON  sc.transaction_id = cs.transaction_id
+AND sc.product_sku    = cs.product_sku
+WHEN MATCHED AND cs.action = 'DELETE' AND cs.isupdate = FALSE THEN
+    DELETE
+
+WHEN MATCHED AND cs.action = 'INSERT' AND cs.isupdate = TRUE THEN
+    UPDATE SET
+        sc.store_id         = cs.store_id,
+        sc.store_name       = cs.store_name,
+        sc.store_city       = cs.store_city,
+        sc.store_region     = cs.store_region,
+        sc.cashier_id       = cs.cashier_id,
+        sc.customer_id      = cs.customer_id,
+        sc.transaction_date = cs.transaction_date,
+        sc.transaction_time = cs.transaction_time,
+        sc.product_name     = cs.product_name,
+        sc.category         = cs.category,
+        sc.subcategory      = cs.subcategory,
+        sc.quantity         = cs.quantity,
+        sc.unit_price       = cs.unit_price,
+        sc.discount_pct     = cs.discount_pct,
+        sc.total_amount     = cs.total_amount,
+        sc.payment_method   = cs.payment_method,
+        sc.loyalty_points   = cs.loyalty_points
+WHEN NOT MATCHED AND cs.action = 'INSERT' AND cs.isupdate = FALSE THEN
+    INSERT (
+        transaction_id, store_id, store_name, store_city, store_region,
+        cashier_id, customer_id, transaction_date, transaction_time,
+        product_sku, product_name, category, subcategory, quantity,
+        unit_price, discount_pct, total_amount, payment_method, loyalty_points
+    )
+    VALUES (
+        cs.transaction_id, cs.store_id, cs.store_name, cs.store_city, cs.store_region,
+        cs.cashier_id, cs.customer_id, cs.transaction_date, cs.transaction_time,
+        cs.product_sku, cs.product_name, cs.category, cs.subcategory, cs.quantity,
+        cs.unit_price, cs.discount_pct, cs.total_amount, cs.payment_method, cs.loyalty_points
+    );
+
+
 
 
 ------------------------------ json -------------------
@@ -392,6 +472,60 @@ SELECT          --CHEACK
 FROM STREAM_JSON;
 
 
+-----task for json
+
+CREATE OR REPLACE TASK task_json
+    WAREHOUSE = compute_wh
+    SCHEDULE = '1 minute'
+    WHEN SYSTEM$STREAM_HAS_DATA('NEW_PRO.PROJECT.STREAM_JSON')
+AS
+MERGE INTO silver_json AS sj
+USING (
+    SELECT
+        INITCAP(TRIM(f.value:alert_type::VARCHAR))            AS alert_type,
+        LOWER(TRIM(f.value:severity::VARCHAR))                AS severity,
+        TRY_TO_TIMESTAMP_NTZ(f.value:triggered_at::VARCHAR)   AS triggered_at,
+        TRIM(raw:device_id::VARCHAR)                          AS device_id,
+        UPPER(TRIM(raw:event_id::VARCHAR))                    AS event_id,
+        INITCAP(TRIM(raw:event_type::VARCHAR))                AS event_type,
+        raw:metadata:battery_pct::NUMBER(10,2)                AS battery_pct,
+        TRIM(raw:metadata:firmware::VARCHAR)                  AS firmware,
+        raw:metadata:signal_rssi::NUMBER(10,2)                AS signal_rssi,
+        METADATA$ACTION                                       AS action,
+        METADATA$ISUPDATE                                     AS isupdate
+    FROM stream_json,
+    LATERAL FLATTEN(INPUT => raw:alerts) AS f
+    QUALIFY ROW_NUMBER() OVER (
+        PARTITION BY event_id, alert_type, triggered_at, action, isupdate
+        ORDER BY triggered_at DESC
+    ) = 1
+) AS js
+ON  sj.event_id     = js.event_id
+AND sj.alert_type   = js.alert_type
+AND sj.triggered_at = js.triggered_at
+
+WHEN MATCHED AND js.action = 'DELETE' AND js.isupdate = FALSE THEN
+    DELETE
+
+WHEN MATCHED AND js.action = 'INSERT' AND js.isupdate = TRUE THEN
+    UPDATE SET
+        sj.severity     = js.severity,
+        sj.device_id    = js.device_id,
+        sj.event_type   = js.event_type,
+        sj.battery_pct  = js.battery_pct,
+        sj.firmware     = js.firmware,
+        sj.signal_rssi  = js.signal_rssi
+
+WHEN NOT MATCHED AND js.action = 'INSERT' AND js.isupdate = FALSE THEN
+    INSERT (
+        alert_type, severity, triggered_at, device_id, event_id,
+        event_type, battery_pct, firmware, signal_rssi
+    )
+    VALUES (
+        js.alert_type, js.severity, js.triggered_at, js.device_id, js.event_id,
+        js.event_type, js.battery_pct, js.firmware, js.signal_rssi
+    );
+
 
 ------------------------------------------- parqute ---------------------
 
@@ -559,4 +693,83 @@ SELECT              --CHEACK
     METADATA$ISUPDATE
 FROM STREAM_PARQ;
 
+--- task for merge parq
 
+CREATE OR REPLACE TASK task_parq
+    WAREHOUSE = compute_wh
+    SCHEDULE = '1 minute'
+    WHEN SYSTEM$STREAM_HAS_DATA('NEW_PRO.PROJECT.STREAM_PARQ')
+AS
+MERGE INTO silver_parquet AS sp
+USING (
+    SELECT
+        UPPER(TRIM(raw:order_id::VARCHAR))              AS order_id,
+        TRY_TO_TIMESTAMP_NTZ(raw:order_date::VARCHAR)   AS order_date,
+        TRIM(raw:store_id::VARCHAR)                     AS store_id,
+        INITCAP(TRIM(raw:store_city::VARCHAR))          AS store_city,
+        UPPER(TRIM(raw:supplier_id::VARCHAR))           AS supplier_id,
+        TRIM(raw:supplier_name::VARCHAR)                AS supplier_name,
+        INITCAP(TRIM(raw:supplier_city::VARCHAR))       AS supplier_city,
+        UPPER(TRIM(raw:product_sku::VARCHAR))           AS product_sku,
+        INITCAP(TRIM(raw:category::VARCHAR))            AS category,
+        TRY_TO_NUMBER(raw:quantity_ordered::VARCHAR)    AS quantity_ordered,
+        TRY_TO_NUMBER(raw:quantity_received::VARCHAR)   AS quantity_received,
+        TRY_TO_NUMBER(raw:unit_cost::VARCHAR, 12, 2)    AS unit_cost,
+        TRY_TO_NUMBER(raw:total_cost::VARCHAR, 18, 2)   AS total_cost,
+        INITCAP(TRIM(raw:order_status::VARCHAR))        AS order_status,
+        TRY_TO_DATE(raw:expected_delivery::VARCHAR)     AS expected_delivery,
+        TRY_TO_DATE(raw:actual_delivery::VARCHAR)       AS actual_delivery,
+        TRIM(raw:warehouse_id::VARCHAR)                 AS warehouse_id,
+        TRY_TO_NUMBER(raw:lead_time_days::VARCHAR)      AS lead_time_days,
+        TRY_TO_BOOLEAN(raw:is_late::VARCHAR)            AS is_late,
+        METADATA$ACTION                                 AS action,
+        METADATA$ISUPDATE                               AS isupdate
+    FROM stream_parq
+    QUALIFY ROW_NUMBER() OVER (
+        PARTITION BY order_id, product_sku, action, isupdate
+        ORDER BY order_date DESC
+    ) = 1
+) AS ps
+ON  sp.order_id    = ps.order_id
+AND sp.product_sku = ps.product_sku
+
+WHEN MATCHED AND ps.action = 'DELETE' AND ps.isupdate = FALSE THEN
+    DELETE
+
+WHEN MATCHED AND ps.action = 'INSERT' AND ps.isupdate = TRUE THEN
+    UPDATE SET
+        sp.order_date        = ps.order_date,
+        sp.store_id          = ps.store_id,
+        sp.store_city        = ps.store_city,
+        sp.supplier_id       = ps.supplier_id,
+        sp.supplier_name     = ps.supplier_name,
+        sp.supplier_city     = ps.supplier_city,
+        sp.category          = ps.category,
+        sp.quantity_ordered  = ps.quantity_ordered,
+        sp.quantity_received = ps.quantity_received,
+        sp.unit_cost         = ps.unit_cost,
+        sp.total_cost        = ps.total_cost,
+        sp.order_status      = ps.order_status,
+        sp.expected_delivery = ps.expected_delivery,
+        sp.actual_delivery   = ps.actual_delivery,
+        sp.warehouse_id      = ps.warehouse_id,
+        sp.lead_time_days    = ps.lead_time_days,
+        sp.is_late           = ps.is_late
+
+WHEN NOT MATCHED AND ps.action = 'INSERT' AND ps.isupdate = FALSE THEN
+    INSERT (
+        order_id, order_date, store_id, store_city, supplier_id,
+        supplier_name, supplier_city, product_sku, category,
+        quantity_ordered, quantity_received, unit_cost, total_cost,
+        order_status, expected_delivery, actual_delivery,
+        warehouse_id, lead_time_days, is_late
+    )
+    VALUES (
+        ps.order_id, ps.order_date, ps.store_id, ps.store_city, ps.supplier_id,
+        ps.supplier_name, ps.supplier_city, ps.product_sku, ps.category,
+        ps.quantity_ordered, ps.quantity_received, ps.unit_cost, ps.total_cost,
+        ps.order_status, ps.expected_delivery, ps.actual_delivery,
+        ps.warehouse_id, ps.lead_time_days, ps.is_late
+    );
+
+SHOW TASKS;
