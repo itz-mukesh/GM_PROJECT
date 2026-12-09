@@ -16,7 +16,7 @@ skip_header = 1;
 create or replace stage csv_stg
 url = 's3://bronze-4/csv/'
 credentials = (
-aws_key_id = 
+aws_key_id =
 aws_secret_key = 
 ) file_format = (format_name = 'csv');
 
@@ -773,3 +773,188 @@ WHEN NOT MATCHED AND ps.action = 'INSERT' AND ps.isupdate = FALSE THEN
     );
 
 SHOW TASKS;
+
+--------------------------------dimention tables----------
+
+--DIMENSION store table 
+create or replace table dim_store(
+store_id varchar(50) primary key,
+store_name varchar(50),
+store_city varchar(50),
+store_region varchar(50)
+);
+
+
+-- insert store data from silver_csv
+insert into dim_store(
+store_id,
+store_name,
+store_city,
+store_region
+) select store_id, store_name, store_city, store_region from silver_csv;
+
+select * from dim_store;
+
+--DIMENSION product table
+create or replace table dim_product(
+product_SKU varchar(50) primary key,
+product_name varchar(50),
+product_category varchar(50),
+product_subcategory varchar(50)
+);
+
+
+--insert product data from silver_csv
+
+insert into dim_product
+select product_sku, product_name, category, subcategory from silver_csv;
+
+select * from dim_product;
+
+--dimensions transection table
+create or replace table dim_transaction_date(
+full_date DATE,
+year INT,
+month INT,
+month_name VARCHAR(20),
+quarter INT,
+day INT,
+is_weekend BOOLEAN
+);
+
+--DATA INSERT TRANSECTION TABLE FROM SILVER_CSV
+INSERT INTO dim_transaction_date (
+full_date,
+year,
+month,
+month_name,
+quarter,
+day,
+is_weekend
+)
+select transaction_date, 
+year(transaction_date),
+month(transaction_date),
+monthname(transaction_date),
+quarter(transaction_date),
+day(transaction_date),
+    CASE
+        WHEN DAYOFWEEKISO(transaction_date) IN (6, 7) THEN 1
+        ELSE 0
+    END AS is_weekend
+from silver_csv;
+
+
+select * from dim_transaction_date;
+
+--CREATE TABLE DIMENSION SUPPLIER
+create or replace table dim_supplier (
+supplier_id   varchar(50) primary key,
+supplier_name varchar(100),
+supplier_city varchar(100)
+);
+
+-- insert data from silver_parqut
+insert into dim_supplier
+select supplier_id, max(supplier_name), max(supplier_city)
+from silver_parquet
+group by supplier_id; 
+
+select * from dim_supplier ;
+
+---------------------fact table-------------
+
+
+-----FACT table daily_sales
+create or replace table fct_daily_sales(
+report_date DATE,
+store_id VARCHAR(50),
+category VARCHAR(50),
+store_name VARCHAR(50),
+total_revenue FLOAT,
+total_units INT,
+total_txns INT,
+avg_basket FLOAT,
+unique_customers INT
+);
+
+insert into fct_daily_sales
+select 
+transaction_date AS report_date,
+store_id,
+category,
+store_name,
+SUM(total_amount) AS total_revenue,
+SUM(quantity) AS total_units,
+COUNT(DISTINCT transaction_id) AS total_txns,
+SUM(total_amount) / NULLIF(COUNT(DISTINCT transaction_id), 0) AS avg_basket,
+COUNT(DISTINCT customer_id) AS unique_customers
+from silver_csv
+group by
+transaction_date,
+store_id,
+category,
+store_name;
+
+select * from fct_daily_sales;
+
+------fact table gross_margin
+
+create or replace table fct_gross_margin(
+store_id VARCHAR(50),
+category VARCHAR(50),
+store_name VARCHAR(50),
+total_revenue FLOAT,
+total_cost FLOAT,
+gross_profit FLOAT,
+gross_margin_pct FLOAT,
+total_units_sold INT,
+total_orders INT
+);
+
+---insert gross_margin data from silver_csv
+
+insert into fct_gross_margin select 
+store_id,
+category,
+store_name,
+SUM(total_amount) AS total_revenue,
+SUM(quantity * unit_price) AS total_cost,
+SUM(total_amount) - SUM(quantity * unit_price) AS gross_profit,
+((SUM(total_amount) - SUM(quantity * unit_price))/ NULLIF(SUM(total_amount), 0)) * 100 AS gross_margin_pct,
+SUM(quantity) AS total_units_sold,
+COUNT(DISTINCT transaction_id) AS total_orders
+FROM silver_csv
+GROUP BY store_id, category, store_name;
+
+select * from fct_gross_margin;
+
+------fact table for category sales
+CREATE OR REPLACE TABLE fct_category_sales(
+report_date DATE,
+store_id VARCHAR(50),
+category VARCHAR(50),
+total_revenue FLOAT,
+total_units INT,
+total_transactions INT,
+unique_customers INT,
+avg_unit_price FLOAT
+);
+
+--insert data from silver_csv
+insert into fct_category_sales select
+transaction_date,
+store_id,
+category,
+SUM(total_amount),
+SUM(quantity),
+COUNT(DISTINCT transaction_id),
+COUNT(DISTINCT customer_id),
+AVG(unit_price)
+from silver_csv
+group by transaction_date, store_id, category;
+
+select * from fct_category_sales;
+
+
+
