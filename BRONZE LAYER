@@ -16,7 +16,7 @@ skip_header = 1;
 create or replace stage csv_stg
 url = 's3://bronze-4/csv/'
 credentials = (
-aws_key_id =
+aws_key_id = 
 aws_secret_key = 
 ) file_format = (format_name = 'csv');
 
@@ -955,6 +955,56 @@ from silver_csv
 group by transaction_date, store_id, category;
 
 select * from fct_category_sales;
+
+
+-------------GOLD LAYER QUESTIONS-----------------------------
+
+--You have to find out the categoris with the most revenues , unit sold, number or transections and kis category ka Tina percentage total sales me 
+
+SELECT category, sum(total_revenue) as total_revenue, sum(total_units) as total_units,
+count(total_txns) as total_transections , round(
+sum(total_revenue)*100 / sum(sum(total_revenue))over() ,0),2 as revenue_percentage
+from fct_daily_sales group by category ;
+
+
+-- You have to find out the revenue trending month over month - month by month - pichle moth se comparison me kitna prcentage km hua jyada hua jo bhi h 
+
+select date_trunc(month,report_date) as sales_month ,
+sum(total_revenue) as total_revenue from fct_daily_sales
+group by sales_month order by sales_month ;
+
+----
+WITH monthly_sales AS (
+    SELECT
+        DATE_TRUNC(MONTH, report_date) AS sales_month,
+        SUM(total_revenue) AS total_revenue
+    FROM fct_daily_sales
+    GROUP BY sales_month
+),
+revenue_comparison AS (
+    SELECT
+        sales_month,
+        total_revenue,
+    LAG(total_revenue) OVER(
+            ORDER BY sales_month
+        ) AS previous_revenue
+    FROM monthly_sales
+)
+SELECT
+    sales_month,
+    total_revenue,
+    previous_revenue,
+    ROUND(
+        (total_revenue - previous_revenue) * 100 /
+        NULLIF(previous_revenue, 0),
+        2
+    ) AS growth_percentage
+FROM revenue_comparison
+ORDER BY sales_month;
+
+---------------------------------------------------------------------------------------------
+-- Q3 you have to find out the 7 days moving average, 
+-- har din ka revenue find krna h fir moving average nikalage fir last seven days ka.
 
 
 
